@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Умный ИИ-бот (Files)</title>
+<title>Умный ИИ-бот (Vision Colors)</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
   * { box-sizing: border-box; }
@@ -16,6 +16,7 @@
   .bot  { align-self: flex-start; background: #eee; }
   .sys  { align-self: center; background: #fff3cd; font-size: 13px; }
   .src  { font-size: 11px; color: #2e7d32; margin-top: 4px; }
+  .msg-img { max-width: 100%; border-radius: 6px; margin-top: 6px; display: block; max-height: 200px; object-fit: contain; }
   .actions { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
   .actions button { font-size: 12px; padding: 4px 8px; background: #fff; color: #444; border: 1px solid #ccc; border-radius: 6px; cursor: pointer; }
   .actions button:hover { background: #f0f0f0; }
@@ -26,8 +27,8 @@
   input[type=text] { flex: 1; padding: 12px; border: 1px solid #ccc; border-radius: 10px; font-size: 15px; }
   button.send { padding: 12px 18px; border: none; border-radius: 10px; background: #2b7cff; color: #fff; font-size: 15px; cursor: pointer; }
   button.send:hover { background: #1a66e0; }
-  button.attach { padding: 12px; border: 1px solid #ccc; background: #fff; border-radius: 10px; cursor: pointer; font-size: 18px; line-height: 1; }
-  button.attach:hover { background: #f0f0f0; }
+  button.attach, button.attach-img { padding: 12px; border: 1px solid #ccc; background: #fff; border-radius: 10px; cursor: pointer; font-size: 18px; line-height: 1; }
+  button.attach:hover, button.attach-img:hover { background: #f0f0f0; }
   .tools { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
   .tools button { background: #888; font-size: 13px; padding: 8px 12px; border: none; border-radius: 8px; color: #fff; cursor: pointer; }
   .file-label { font-size: 12px; color: #666; margin-left: 5px; }
@@ -35,10 +36,10 @@
 </head>
 <body>
 
-<h1>🤖 Умный ИИ-бот (Files)</h1>
+<h1>🤖 Умный ИИ-бот (Vision Colors)</h1>
 <p class="hint">
   Режим <b>«Запомнить»</b> — сохранит факт. Режим <b>«Спросить»</b> — ответит через ИИ.<br>
-  Можно прикреплять текстовые файлы (txt, md, json, py и др.).
+  Можно прикреплять текст (📎) и фото (🖼️). Бот распознает цвета на фото.
 </p>
 
 <div id="chat"></div>
@@ -50,7 +51,9 @@
 
 <form id="form">
   <button type="button" class="attach" id="attach-btn" title="Прикрепить файл">📎</button>
+  <button type="button" class="attach-img" id="attach-img-btn" title="Прикрепить фото">🖼️</button>
   <input type="file" id="file-input" accept=".txt,.md,.json,.csv,.js,.py,.html,.css,.log" style="display: none;">
+  <input type="file" id="img-input" accept="image/*" style="display: none;">
   <input type="text" id="input" placeholder="Напиши сообщение..." autocomplete="off" autofocus>
   <button type="submit" class="send">Отправить</button>
 </form>
@@ -69,7 +72,7 @@ const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 let db = [];
 
 // ==================== ИСТОРИЯ ЧАТА ====================
-const HISTORY_KEY = "bot_chat_history_v12";
+const HISTORY_KEY = "bot_chat_history_v14";
 let chatHistory = []; 
 function saveHistory() { localStorage.setItem(HISTORY_KEY, JSON.stringify(chatHistory)); }
 function loadHistory() { try { return JSON.parse(localStorage.getItem(HISTORY_KEY)) || []; } catch { return []; } }
@@ -220,6 +223,40 @@ function findInDB(question) {
   return bestScore >= 0.5 ? best : null;
 }
 
+// ==================== РАСПОЗНАВАНИЕ ЦВЕТОВ ====================
+function extractImageColors(imgElement, callback) {
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  // Сжимаем картинку до 50x50, чтобы быстро перебрать пиксели
+  canvas.width = 50;
+  canvas.height = 50;
+  ctx.drawImage(imgElement, 0, 0, 50, 50);
+  
+  const imageData = ctx.getImageData(0, 0, 50, 50);
+  const data = imageData.data;
+  const colorCounts = {};
+
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i], g = data[i+1], b = data[i+2];
+    // Округляем цвета до десятков, чтобы сгруппировать похожие оттенки
+    const roundedColor = `${Math.round(r/10)*10},${Math.round(g/10)*10},${Math.round(b/10)*10}`;
+    colorCounts[roundedColor] = (colorCounts[roundedColor] || 0) + 1;
+  }
+
+  // Берем топ-5 самых частых цветов
+  const topColors = Object.entries(colorCounts)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(entry => {
+      const [rgbStr] = entry;
+      const [r, g, b] = rgbStr.split(',').map(Number);
+      const hex = `#${r.toString(16).padStart(2,'0')}${g.toString(16).padStart(2,'0')}${b.toString(16).padStart(2,'0')}`;
+      return `RGB(${r},${g},${b}) / HEX ${hex}`;
+    });
+
+  callback(topColors);
+}
+
 // ==================== НЕЙРОСЕТЬ ====================
 async function sendToPollinations(question) {
   const controller = new AbortController();
@@ -284,9 +321,14 @@ async function askAI(question) {
 
 // ==================== ОБРАБОТКА ====================
 let pendingFileContent = null;
+let pendingImageColors = null;
 
 document.getElementById("attach-btn").onclick = () => {
   document.getElementById("file-input").click();
+};
+
+document.getElementById("attach-img-btn").onclick = () => {
+  document.getElementById("img-input").click();
 };
 
 document.getElementById("file-input").onchange = (e) => {
@@ -301,36 +343,78 @@ document.getElementById("file-input").onchange = (e) => {
   reader.readAsText(file);
 };
 
+document.getElementById("img-input").onchange = (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    const img = new Image();
+    img.onload = () => {
+      extractImageColors(img, (colors) => {
+        pendingImageColors = colors;
+        document.getElementById("file-name-display").textContent = `Прикреплено фото: ${file.name} (цвета извлечены)`;
+      });
+    };
+    img.src = ev.target.result;
+  };
+  reader.readAsDataURL(file);
+};
+
 document.getElementById("form").addEventListener("submit", async e => {
   e.preventDefault();
   const input = document.getElementById("input");
   let text = input.value.trim();
   
-  // Если прикреплен файл, объединяем его с текстом
+  let finalDisplay = text;
+  let questionText = text;
+  let extraImg = null;
+
+  // Если прикреплен текст
   if (pendingFileContent) {
-    text = `[СОДЕРЖИМОЕ ФАЙЛА]:\n${pendingFileContent}\n\n[ВОПРОС]:\n${text}`;
+    questionText = `[СОДЕРЖИМОЕ ФАЙЛА]:\n${pendingFileContent}\n\n[ВОПРОС]:\n${text}`;
+    finalDisplay += `\n(📎 Прикреплен файл)`;
     pendingFileContent = null;
-    document.getElementById("file-name-display").textContent = "";
-    document.getElementById("file-input").value = "";
   }
 
-  if (!text) return;
-  input.value = "";
-  
-  addMsg(text.length > 1000 ? text.slice(0, 1000) + "... (текст длинный, обрезано для отображения)" : text, "user");
+  // Если прикреплено фото
+  if (pendingImageColors) {
+    finalDisplay += `\n(🖼️ Прикреплено фото)`;
+    questionText += `\n\n[ЦВЕТА НА КАРТИНКЕ]:\n${pendingImageColors.join('\n')}\n\nНа основе этих цветов ответь на мой вопрос.`;
+    
+    // Показываем картинку в чате
+    const file = document.getElementById("img-input").files[0];
+    if (file) {
+      extraImg = document.createElement("img");
+      extraImg.src = URL.createObjectURL(file);
+      extraImg.className = "msg-img";
+    }
+    
+    pendingImageColors = null;
+  }
 
-  if (DEL_PREFIX.test(text)) { const r = await deleteFactCmd(text); addMsg(r.msg, r.ok ? "sys" : "bot"); return; }
-  if (mode === "learn" || LEARN_PREFIX.test(text) || FIX_PREFIX.test(text)) {
-    const r = await learn(text);
+  if (!questionText) return;
+  
+  const userMsg = addMsg(finalDisplay.length > 1000 ? finalDisplay.slice(0, 1000) + "..." : finalDisplay, "user");
+  if (extraImg) userMsg.appendChild(extraImg);
+
+  document.getElementById("file-name-display").textContent = "";
+  document.getElementById("file-input").value = "";
+  document.getElementById("img-input").value = "";
+  input.value = "";
+
+  if (DEL_PREFIX.test(questionText)) { const r = await deleteFactCmd(questionText); addMsg(r.msg, r.ok ? "sys" : "bot"); return; }
+  if (mode === "learn" || LEARN_PREFIX.test(questionText) || FIX_PREFIX.test(questionText)) {
+    const r = await learn(questionText);
     addMsg(r.msg, r.ok ? "sys" : "bot");
     return;
   }
 
-  const entry = findInDB(text);
+  const entry = findInDB(questionText);
   if (entry) { addBotAnswer(entry.fact, "база Supabase", entry); return; }
 
-  const thinkingMsg = addMsg("🔎 Анализирую текст...", "sys");
-  let aiAnswer = await askAI(text);
+  const thinkingMsg = addMsg("🔎 Анализирую текст и цвета...", "sys");
+  let aiAnswer = await askAI(questionText);
   thinkingMsg.remove();
 
   if (aiAnswer) {
@@ -356,7 +440,7 @@ document.getElementById("show").onclick = showFacts;
     if (msg.role === "user") addMsg(msg.text, "user", null, false);
     else if (msg.role === "bot") addBotAnswer(msg.text, msg.source, msg.matchedEntry, false);
   });
-  addMsg("Бот готов. Можно прикреплять текстовые файлы кнопкой 📎.", "sys");
+  addMsg("Бот готов. Прикрепляй фото (🖼️) — я извлеку цвета и попробую понять, что на них.", "sys");
 })();
 </script>
 </body>
