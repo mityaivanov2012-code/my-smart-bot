@@ -35,7 +35,7 @@
 <h1>🤖 Умный ИИ-бот (Chunking + Proxy)</h1>
 <p class="hint">
   Режим <b>«Запомнить»</b> — сохранит факт. Режим <b>«Спросить»</b> — ответит через ИИ.<br>
-  Длинные тексты делятся на части. Обход лимитов через прокси.
+  Длинные тексты делятся на части. Используются прокси для обхода лимитов.
 </p>
 
 <div id="chat"></div>
@@ -63,7 +63,7 @@ const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 let db = [];
 
 // ==================== ИСТОРИЯ ЧАТА ====================
-const HISTORY_KEY = "bot_chat_history_v6";
+const HISTORY_KEY = "bot_chat_history_v7";
 let chatHistory = []; 
 function saveHistory() { localStorage.setItem(HISTORY_KEY, JSON.stringify(chatHistory)); }
 function loadHistory() { try { return JSON.parse(localStorage.getItem(HISTORY_KEY)) || []; } catch { return []; } }
@@ -214,7 +214,7 @@ function findInDB(question) {
   return bestScore >= 0.5 ? best : null;
 }
 
-// ==================== УМНАЯ НЕЙРОСЕТЬ (С ПРОКСИ) ====================
+// ==================== УМНАЯ НЕЙРОСЕТЬ (С ПРОКСИ И РАНДОМОМ) ====================
 async function sendToPollinations(question) {
   const targetUrl = "https://text.pollinations.ai/";
   const body = JSON.stringify({
@@ -229,12 +229,16 @@ async function sendToPollinations(question) {
   const proxies = [
     "https://corsproxy.io/?",
     "https://api.allorigins.win/raw?url=",
-    "https://thingproxy.freeboard.io/fetch/"
+    "https://thingproxy.freeboard.io/fetch/",
+    "https://api.codetabs.com/v1/proxy?quest="
   ];
 
-  for (const proxy of proxies) {
+  // Перемешиваем прокси
+  const shuffledProxies = proxies.sort(() => Math.random() - 0.5);
+
+  for (const proxy of shuffledProxies) {
     try {
-      const proxyUrl = proxy.includes("allorigins") 
+      const proxyUrl = proxy.includes("allorigins") || proxy.includes("codetabs")
         ? proxy + encodeURIComponent(targetUrl) 
         : proxy + targetUrl;
 
@@ -257,7 +261,7 @@ async function sendToPollinations(question) {
 
 async function askAI(question) {
   const MAX_LENGTH = 10000;
-  const DELAY_MS = 2000;
+  const DELAY_MS = 1500;
   
   if (question.length <= MAX_LENGTH) {
     return await sendToPollinations(question);
@@ -306,7 +310,7 @@ document.getElementById("form").addEventListener("submit", async e => {
   const entry = findInDB(text);
   if (entry) { addBotAnswer(entry.fact, "база Supabase", entry); return; }
 
-  const thinkingMsg = addMsg("🔎 Анализирую текст...", "sys");
+  const thinkingMsg = addMsg("🔎 Анализирую текст (с обходом прокси)...", "sys");
   let aiAnswer = await askAI(text);
   thinkingMsg.remove();
 
@@ -333,7 +337,7 @@ document.getElementById("show").onclick = showFacts;
     if (msg.role === "user") addMsg(msg.text, "user", null, false);
     else if (msg.role === "bot") addBotAnswer(msg.text, msg.source, msg.matchedEntry, false);
   });
-  addMsg("Бот готов. Прокси-обход включен.", "sys");
+  addMsg("Бот готов. Прокси-обход включен. Каждый кусок идет через случайный прокси.", "sys");
 })();
 </script>
 </body>
