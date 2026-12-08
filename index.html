@@ -3,14 +3,14 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Умный ИИ-бот (Final)</title>
+<title>Умный ИИ-бот (Files)</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
   * { box-sizing: border-box; }
   body { font-family: system-ui, sans-serif; max-width: 760px; margin: 0 auto; padding: 16px; background: #f4f5f7; color: #222; }
   h1 { font-size: 20px; margin-bottom: 4px; }
   .hint { font-size: 13px; color: #666; margin: 4px 0 12px; }
-  #chat { background: #fff; border-radius: 12px; padding: 12px; height: 55vh; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+  #chat { background: #fff; border-radius: 12px; padding: 12px; height: 50vh; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
   .msg { padding: 8px 12px; border-radius: 10px; max-width: 80%; white-space: pre-wrap; word-wrap: break-word; line-height: 1.4; }
   .user { align-self: flex-end; background: #d0e7ff; }
   .bot  { align-self: flex-start; background: #eee; }
@@ -22,20 +22,23 @@
   .modes { display: flex; gap: 8px; margin: 12px 0 8px; }
   .mode { flex: 1; padding: 10px; border: 2px solid #ccc; border-radius: 10px; background: #fff; cursor: pointer; text-align: center; font-size: 14px; }
   .mode.active { border-color: #2b7cff; background: #eaf2ff; }
-  form { display: flex; gap: 8px; }
+  form { display: flex; gap: 8px; align-items: center; }
   input[type=text] { flex: 1; padding: 12px; border: 1px solid #ccc; border-radius: 10px; font-size: 15px; }
   button.send { padding: 12px 18px; border: none; border-radius: 10px; background: #2b7cff; color: #fff; font-size: 15px; cursor: pointer; }
   button.send:hover { background: #1a66e0; }
+  button.attach { padding: 12px; border: 1px solid #ccc; background: #fff; border-radius: 10px; cursor: pointer; font-size: 18px; line-height: 1; }
+  button.attach:hover { background: #f0f0f0; }
   .tools { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
   .tools button { background: #888; font-size: 13px; padding: 8px 12px; border: none; border-radius: 8px; color: #fff; cursor: pointer; }
+  .file-label { font-size: 12px; color: #666; margin-left: 5px; }
 </style>
 </head>
 <body>
 
-<h1>🤖 Умный ИИ-бот (Final)</h1>
+<h1>🤖 Умный ИИ-бот (Files)</h1>
 <p class="hint">
   Режим <b>«Запомнить»</b> — сохранит факт. Режим <b>«Спросить»</b> — ответит через ИИ.<br>
-  Текст делится на куски по 8к символов с паузой 3 сек.
+  Можно прикреплять текстовые файлы (txt, md, json, py и др.).
 </p>
 
 <div id="chat"></div>
@@ -46,9 +49,12 @@
 </div>
 
 <form id="form">
+  <button type="button" class="attach" id="attach-btn" title="Прикрепить файл">📎</button>
+  <input type="file" id="file-input" accept=".txt,.md,.json,.csv,.js,.py,.html,.css,.log" style="display: none;">
   <input type="text" id="input" placeholder="Напиши сообщение..." autocomplete="off" autofocus>
   <button type="submit" class="send">Отправить</button>
 </form>
+<span id="file-name-display" class="file-label"></span>
 
 <div class="tools">
   <button id="clear">Очистить чат</button>
@@ -63,7 +69,7 @@ const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 let db = [];
 
 // ==================== ИСТОРИЯ ЧАТА ====================
-const HISTORY_KEY = "bot_chat_history_v11";
+const HISTORY_KEY = "bot_chat_history_v12";
 let chatHistory = []; 
 function saveHistory() { localStorage.setItem(HISTORY_KEY, JSON.stringify(chatHistory)); }
 function loadHistory() { try { return JSON.parse(localStorage.getItem(HISTORY_KEY)) || []; } catch { return []; } }
@@ -242,14 +248,13 @@ async function sendToPollinations(question) {
     }
   } catch (e) {
     clearTimeout(timeoutId);
-    console.log("Запрос упал:", e.message);
   }
   return null;
 }
 
 async function askAI(question) {
-  const MAX_LENGTH = 8000; // Уменьшили до 8к
-  const DELAY_MS = 3000;   // Пауза 3 секунды
+  const MAX_LENGTH = 8000;
+  const DELAY_MS = 3000;
   
   if (question.length <= MAX_LENGTH) {
     return await sendToPollinations(question);
@@ -278,13 +283,41 @@ async function askAI(question) {
 }
 
 // ==================== ОБРАБОТКА ====================
+let pendingFileContent = null;
+
+document.getElementById("attach-btn").onclick = () => {
+  document.getElementById("file-input").click();
+};
+
+document.getElementById("file-input").onchange = (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    pendingFileContent = ev.target.result;
+    document.getElementById("file-name-display").textContent = `Прикреплен файл: ${file.name} (${Math.round(file.size / 1024)} KB)`;
+  };
+  reader.readAsText(file);
+};
+
 document.getElementById("form").addEventListener("submit", async e => {
   e.preventDefault();
   const input = document.getElementById("input");
-  const text = input.value.trim();
+  let text = input.value.trim();
+  
+  // Если прикреплен файл, объединяем его с текстом
+  if (pendingFileContent) {
+    text = `[СОДЕРЖИМОЕ ФАЙЛА]:\n${pendingFileContent}\n\n[ВОПРОС]:\n${text}`;
+    pendingFileContent = null;
+    document.getElementById("file-name-display").textContent = "";
+    document.getElementById("file-input").value = "";
+  }
+
   if (!text) return;
   input.value = "";
-  addMsg(text, "user");
+  
+  addMsg(text.length > 1000 ? text.slice(0, 1000) + "... (текст длинный, обрезано для отображения)" : text, "user");
 
   if (DEL_PREFIX.test(text)) { const r = await deleteFactCmd(text); addMsg(r.msg, r.ok ? "sys" : "bot"); return; }
   if (mode === "learn" || LEARN_PREFIX.test(text) || FIX_PREFIX.test(text)) {
@@ -323,7 +356,7 @@ document.getElementById("show").onclick = showFacts;
     if (msg.role === "user") addMsg(msg.text, "user", null, false);
     else if (msg.role === "bot") addBotAnswer(msg.text, msg.source, msg.matchedEntry, false);
   });
-  addMsg("Бот готов. Текст делится на части по 8к с паузой 3 сек.", "sys");
+  addMsg("Бот готов. Можно прикреплять текстовые файлы кнопкой 📎.", "sys");
 })();
 </script>
 </body>
