@@ -35,7 +35,7 @@
 <h1>🤖 Умный ИИ-бот (Chunking + Fallback)</h1>
 <p class="hint">
   Режим <b>«Запомнить»</b> — сохранит факт. Режим <b>«Спросить»</b> — ответит через ИИ.<br>
-  Длинные тексты автоматически дробятся и повторяются при ошибках.
+  Длинные тексты делятся на части, каждая часть имеет 3 попытки.
 </p>
 
 <div id="chat"></div>
@@ -63,7 +63,7 @@ const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 let db = [];
 
 // ==================== ИСТОРИЯ ЧАТА ====================
-const HISTORY_KEY = "bot_chat_history_v8";
+const HISTORY_KEY = "bot_chat_history_v9";
 let chatHistory = []; 
 function saveHistory() { localStorage.setItem(HISTORY_KEY, JSON.stringify(chatHistory)); }
 function loadHistory() { try { return JSON.parse(localStorage.getItem(HISTORY_KEY)) || []; } catch { return []; } }
@@ -214,7 +214,7 @@ function findInDB(question) {
   return bestScore >= 0.5 ? best : null;
 }
 
-// ==================== УМНАЯ НЕЙРОСЕТЬ С ДРОБЛЕНИЕМ ====================
+// ==================== УМНАЯ НЕЙРОСЕТЬ ====================
 async function sendToPollinations(question) {
   const targetUrl = "https://text.pollinations.ai/";
   const body = JSON.stringify({
@@ -258,21 +258,11 @@ async function sendToPollinations(question) {
   return null;
 }
 
-async function sendWithRetry(prompt) {
-  // Попытка 1
-  let ans = await sendToPollinations(prompt);
-  if (ans) return ans;
-  
-  // Попытка 2 (через паузу)
-  await new Promise(r => setTimeout(r, 3000));
-  return await sendToPollinations(prompt);
-}
-
 async function askAI(question) {
   const MAX_LENGTH = 10000;
   
   if (question.length <= MAX_LENGTH) {
-    return await sendWithRetry(question);
+    return await sendToPollinations(question);
   }
 
   let chunks = [];
@@ -285,21 +275,19 @@ async function askAI(question) {
     if (i > 0) await new Promise(r => setTimeout(r, 2000));
     
     const chunkPrompt = `[ЧАСТЬ ${i+1} ИЗ ${chunks.length}]\nПродолжи обрабатывать этот текст, не теряя контекста.\n\n${chunks[i]}`;
-    let ans = await sendWithRetry(chunkPrompt);
+    
+    let ans = null;
+    // 3 попытки на каждую часть
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      ans = await sendToPollinations(chunkPrompt);
+      if (ans) break;
+      await new Promise(r => setTimeout(r, 1000));
+    }
     
     if (ans) {
       results.push(ans);
     } else {
-      // Аварийное дробление
-      const half = Math.floor(chunks[i].length / 2);
-      const part1 = chunks[i].slice(0, half);
-      const part2 = chunks[i].slice(half);
-      
-      let ans1 = await sendWithRetry(`[ЧАСТЬ ${i+1}.1]\n${part1}`);
-      let ans2 = await sendWithRetry(`[ЧАСТЬ ${i+1}.2]\n${part2}`);
-      
-      if (ans1 && ans2) results.push(ans1 + "\n" + ans2);
-      else results.push(`[Не удалось обработать часть ${i+1} даже после дробления]`);
+      results.push(`[Не удалось обработать часть ${i+1} после 3 попыток]`);
     }
   }
 
@@ -325,7 +313,7 @@ document.getElementById("form").addEventListener("submit", async e => {
   const entry = findInDB(text);
   if (entry) { addBotAnswer(entry.fact, "база Supabase", entry); return; }
 
-  const thinkingMsg = addMsg("🔎 Анализирую текст (дробление и повторы)...", "sys");
+  const thinkingMsg = addMsg("🔎 Анализирую текст...", "sys");
   let aiAnswer = await askAI(text);
   thinkingMsg.remove();
 
@@ -352,7 +340,7 @@ document.getElementById("show").onclick = showFacts;
     if (msg.role === "user") addMsg(msg.text, "user", null, false);
     else if (msg.role === "bot") addBotAnswer(msg.text, msg.source, msg.matchedEntry, false);
   });
-  addMsg("Бот готов. Ошибки обходятся дроблением и повторами.", "sys");
+  addMsg("Бот готов. Длинные тексты делятся на части с 3 попытками.", "sys");
 })();
 </script>
 </body>
