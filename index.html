@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Умный ИИ-бот (Chunking + Proxy)</title>
+<title>Умный ИИ-бот (Chunking + Fallback)</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
   * { box-sizing: border-box; }
@@ -32,10 +32,10 @@
 </head>
 <body>
 
-<h1>🤖 Умный ИИ-бот (Chunking + Proxy)</h1>
+<h1>🤖 Умный ИИ-бот (Chunking + Fallback)</h1>
 <p class="hint">
   Режим <b>«Запомнить»</b> — сохранит факт. Режим <b>«Спросить»</b> — ответит через ИИ.<br>
-  Длинные тексты делятся на части. Используются прокси для обхода лимитов.
+  Длинные тексты автоматически дробятся и повторяются при ошибках.
 </p>
 
 <div id="chat"></div>
@@ -63,7 +63,7 @@ const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 let db = [];
 
 // ==================== ИСТОРИЯ ЧАТА ====================
-const HISTORY_KEY = "bot_chat_history_v7";
+const HISTORY_KEY = "bot_chat_history_v8";
 let chatHistory = []; 
 function saveHistory() { localStorage.setItem(HISTORY_KEY, JSON.stringify(chatHistory)); }
 function loadHistory() { try { return JSON.parse(localStorage.getItem(HISTORY_KEY)) || []; } catch { return []; } }
@@ -214,7 +214,7 @@ function findInDB(question) {
   return bestScore >= 0.5 ? best : null;
 }
 
-// ==================== УМНАЯ НЕЙРОСЕТЬ (С ПРОКСИ И РАНДОМОМ) ====================
+// ==================== УМНАЯ НЕЙРОСЕТЬ С ДРОБЛЕНИЕМ ====================
 async function sendToPollinations(question) {
   const targetUrl = "https://text.pollinations.ai/";
   const body = JSON.stringify({
@@ -233,7 +233,6 @@ async function sendToPollinations(question) {
     "https://api.codetabs.com/v1/proxy?quest="
   ];
 
-  // Перемешиваем прокси
   const shuffledProxies = proxies.sort(() => Math.random() - 0.5);
 
   for (const proxy of shuffledProxies) {
@@ -259,12 +258,21 @@ async function sendToPollinations(question) {
   return null;
 }
 
+async function sendWithRetry(prompt) {
+  // Попытка 1
+  let ans = await sendToPollinations(prompt);
+  if (ans) return ans;
+  
+  // Попытка 2 (через паузу)
+  await new Promise(r => setTimeout(r, 3000));
+  return await sendToPollinations(prompt);
+}
+
 async function askAI(question) {
   const MAX_LENGTH = 10000;
-  const DELAY_MS = 1500;
   
   if (question.length <= MAX_LENGTH) {
-    return await sendToPollinations(question);
+    return await sendWithRetry(question);
   }
 
   let chunks = [];
@@ -274,17 +282,24 @@ async function askAI(question) {
 
   let results = [];
   for (let i = 0; i < chunks.length; i++) {
-    if (i > 0) {
-      await new Promise(r => setTimeout(r, DELAY_MS)); 
-    }
+    if (i > 0) await new Promise(r => setTimeout(r, 2000));
     
     const chunkPrompt = `[ЧАСТЬ ${i+1} ИЗ ${chunks.length}]\nПродолжи обрабатывать этот текст, не теряя контекста.\n\n${chunks[i]}`;
-    let ans = await sendToPollinations(chunkPrompt);
+    let ans = await sendWithRetry(chunkPrompt);
     
     if (ans) {
       results.push(ans);
     } else {
-      results.push(`[Не удалось обработать часть ${i+1}]`);
+      // Аварийное дробление
+      const half = Math.floor(chunks[i].length / 2);
+      const part1 = chunks[i].slice(0, half);
+      const part2 = chunks[i].slice(half);
+      
+      let ans1 = await sendWithRetry(`[ЧАСТЬ ${i+1}.1]\n${part1}`);
+      let ans2 = await sendWithRetry(`[ЧАСТЬ ${i+1}.2]\n${part2}`);
+      
+      if (ans1 && ans2) results.push(ans1 + "\n" + ans2);
+      else results.push(`[Не удалось обработать часть ${i+1} даже после дробления]`);
     }
   }
 
@@ -310,12 +325,12 @@ document.getElementById("form").addEventListener("submit", async e => {
   const entry = findInDB(text);
   if (entry) { addBotAnswer(entry.fact, "база Supabase", entry); return; }
 
-  const thinkingMsg = addMsg("🔎 Анализирую текст (с обходом прокси)...", "sys");
+  const thinkingMsg = addMsg("🔎 Анализирую текст (дробление и повторы)...", "sys");
   let aiAnswer = await askAI(text);
   thinkingMsg.remove();
 
   if (aiAnswer) {
-    addBotAnswer(aiAnswer, "Нейросеть (Proxy)", null);
+    addBotAnswer(aiAnswer, "Нейросеть (Fallback)", null);
   } else {
     addMsg("Нейросеть временно недоступна.", "bot");
   }
@@ -337,7 +352,7 @@ document.getElementById("show").onclick = showFacts;
     if (msg.role === "user") addMsg(msg.text, "user", null, false);
     else if (msg.role === "bot") addBotAnswer(msg.text, msg.source, msg.matchedEntry, false);
   });
-  addMsg("Бот готов. Прокси-обход включен. Каждый кусок идет через случайный прокси.", "sys");
+  addMsg("Бот готов. Ошибки обходятся дроблением и повторами.", "sys");
 })();
 </script>
 </body>
